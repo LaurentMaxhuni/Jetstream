@@ -18,6 +18,26 @@ cargo run --release -- https://example.com/file -o file.zip --connections 8 --re
 
 ## Status
 
-Phase 2: adaptive range scheduling, retries and CLI interruption/resume. No desktop pause/resume controls or speed-based tuning yet. Planned: persistent queue, rate limiting, desktop UI and browser integration.
+Phase 3: adaptive range scheduling, retries, persistent resume, SQLite queue, scheduling, payload pacing and live CLI statistics. Desktop UI and browser integration are planned.
 
 Run tests with `cargo test`. Experimental; not production-ready.
+
+## Phase 3: persistent download management (v0.3.0)
+
+Existing direct CLI syntax remains available. Use `--limit 2048` to cap payload consumption to approximately 2 MiB/s across the range workers of one download.
+
+```sh
+cargo run --release -- add https://example.com/file -o file.zip --priority 10 --limit 2048
+cargo run --release -- add https://example.com/other -o other.zip --delay 3600
+cargo run --release -- list
+cargo run --release -- run --watch
+# In another terminal (same working directory):
+cargo run --release -- pause 1
+cargo run --release -- resume 1
+```
+
+The queue lives in .jetstream-queue.sqlite3 in the current directory; override with --db PATH. It stores full URLs (which may contain credentials); protect the DB and its WAL files. A single runner processes jobs sequentially by highest priority then earliest eligible time. It recovers interrupted running jobs on restart. Without --watch the runner exits when no jobs are due. Scheduling is not an OS background service: a runner must be active. Pause requests are cooperative; resume retains validated range blocks. Remove deletes only the queue record, not downloaded files or resume data. A crash between final file publication and recording completion may leave a job failed with an existing output; inspect the file manually.
+
+Live stats show payload bytes received (including retried bytes), durable completed blocks, approximate speed and ETA. Streaming committed bytes only update at completion; ETA is an estimate. The limiter paces application reads/writes, not the underlying network socket, so buffering may temporarily exceed the configured rate. No aggregate cap across independent runner databases or direct downloads.
+
+Tests: queue priority, delayed eligibility, pause/resume state, runner lock, crash recovery, shared pacing and HTTP reassembly. Desktop UI, browser integration and performance benchmarking remain planned.

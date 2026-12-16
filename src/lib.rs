@@ -1,4 +1,4 @@
-use anyhow::{anyhow, bail, ensure, Context, Result};
+use anyhow::{anyhow, ensure, Context, Result};
 use reqwest::{header, Client, Response, StatusCode, Url};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -11,8 +11,12 @@ use tokio::{
     fs::{self, File, OpenOptions},
     io::{AsyncSeekExt, AsyncWriteExt},
     task::JoinSet,
-    time::{sleep, sleep_until, Instant},
+    time::{sleep_until, Instant},
 };
+
+pub mod queue;
+pub mod transfer;
+use transfer::Transfer;
 
 const MIB: u64 = 1024 * 1024;
 const MAX_BLOCKS: u64 = 16_384;
@@ -22,11 +26,12 @@ pub struct Options {
     pub connections: u8,
     pub retries: u8,
     pub cancel: Arc<AtomicBool>,
+    pub transfer: Arc<Transfer>,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { connections: 8, retries: 4, cancel: Arc::new(AtomicBool::new(false)) }
+        Self { connections: 8, retries: 4, cancel: Arc::new(AtomicBool::new(false)), transfer: Arc::new(Transfer::new(0)) }
     }
 }
 
@@ -155,6 +160,8 @@ async fn write_body(mut response: Response, file: &mut File, expected: Option<u6
         if expected.is_some_and(|n| written > n) {
             return Err(Failure::fatal(anyhow!("Response exceeded expected size")));
         }
+        options.transfer.record_received(chunk.len() as u64);
+        options.transfer.pace(chunk.len() as u64, &options.cancel).await.map_err(Failure::fatal)?;
         file.write_all(&chunk).await.map_err(Failure::fatal)?;
     }
     if expected.is_some_and(|n| written != n) {
@@ -240,6 +247,7 @@ impl RangeJob {
         let done = OpenOptions::new().write(true).create_new(true).open(marker(&self.dir, index))
             .await.map_err(Failure::fatal)?;
         done.sync_all().await.map_err(Failure::fatal)?;
+        self.options.transfer.add_completed(end - start + 1);
         Ok(())
     }
 }
@@ -268,10 +276,14 @@ struct Pending { index: u64, attempt: u8, ready: Instant }
 
 async fn run_ranges(job: RangeJob) -> Result<()> {
     let count = job.manifest.total.div_ceil(job.manifest.block_size);
+    job.options.transfer.set_total(job.manifest.total);
     let mut pending = Vec::new();
     for index in 0..count {
         if !fs::try_exists(marker(&job.dir, index)).await? {
             pending.push(Pending { index, attempt: 0, ready: Instant::now() });
+        } else {
+            let (start, end) = block_range(job.manifest.total, job.manifest.block_size, index);
+            job.options.transfer.add_completed(end - start + 1);
         }
     }
     let mut window = Window::new(job.options.connections);
@@ -336,9 +348,11 @@ async fn stream(client: &Client, url: &Url, dir: &Path, options: &Options) -> Re
         let result = match response {
             Ok(response) if response.status() == StatusCode::OK => {
                 let expected = response.content_length();
+                options.transfer.set_total(expected.unwrap_or(0));
+                options.transfer.reset_completed();
                 let mut file = File::create(&path).await?;
                 match write_body(response, &mut file, expected, options).await {
-                    Ok(()) => { file.sync_all().await?; return Ok(()); }
+                    Ok(()) => { file.sync_all().await?; options.transfer.set_completed(file.metadata().await?.len()); return Ok(()); }
                     Err(e) => Err::<(), Failure>(e),
                 }
             }

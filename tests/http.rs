@@ -13,6 +13,9 @@ fn server(data: Arc<Vec<u8>>, fail_first: bool) -> (String, Arc<AtomicUsize>, Ar
         while !stop_thread.load(Ordering::Relaxed) {
             match listener.accept() {
                 Ok((mut socket, _)) => {
+                    socket.set_nonblocking(false).unwrap();
+                    socket.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+                    socket.set_write_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
                     let data = data.clone();
                     let count = count.clone();
                     thread::spawn(move || {
