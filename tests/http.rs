@@ -60,3 +60,26 @@ async fn retries_and_reassembles_ranges() {
     assert_eq!(std::fs::read(output).unwrap().as_slice(), data.as_slice());
     assert!(calls.load(Ordering::SeqCst) >= 5);
 }
+
+#[tokio::test]
+async fn resumes_only_unfinished_blocks() {
+    let data = Arc::new((0..3*1024*1024+17).map(|i| (i % 251) as u8).collect::<Vec<_>>());
+    let (url, calls, stop, handle) = server(data.clone(), true);
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("result.bin");
+    let first = download_with_options(&url, &output, Options {
+        connections: 4, retries: 0, ..Options::default()
+    }).await;
+    assert!(first.is_err());
+    assert!(!output.exists());
+    let before = calls.load(Ordering::SeqCst);
+    assert_eq!(before, 4);
+    let second = download_with_options(&url, &output, Options {
+        connections: 2, retries: 1, ..Options::default()
+    }).await;
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    second.unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst) - before, 1);
+    assert_eq!(std::fs::read(output).unwrap().as_slice(), data.as_slice());
+}
