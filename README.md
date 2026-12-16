@@ -41,3 +41,15 @@ The queue lives in .jetstream-queue.sqlite3 in the current directory; override w
 Live stats show payload bytes received (including retried bytes), durable completed blocks, approximate speed and ETA. Streaming committed bytes only update at completion; ETA is an estimate. The limiter paces application reads/writes, not the underlying network socket, so buffering may temporarily exceed the configured rate. No aggregate cap across independent runner databases or direct downloads.
 
 Tests: queue priority, delayed eligibility, pause/resume state, runner lock, crash recovery, shared pacing and HTTP reassembly. Desktop UI, browser integration and performance benchmarking remain planned.
+
+## Phase 4: native desktop app (v0.4.0)
+
+The Tauri 2 + React/TypeScript GUI directly uses the existing Rust engine and SQLite queue. Install the Tauri platform prerequisites (https://v2.tauri.app/start/prerequisites/), Node.js 22, and Rust stable, then:
+
+```sh
+cd desktop
+npm install
+npm run desktop
+```
+
+Use `npm run package` for a local native bundle or `npm run build:binary` for a binary-only build. These scripts generate native icons from the SVG source first. Desktop CI builds binaries on Windows, Linux, and macOS. The GUI has an automatic single-job queue runner, native save dialog, filters, search, light/dark appearance, live transfer statistics, scheduling and per-download settings. Its database is in the OS app-data directory, separate from the CLI default; use CLI `--db` with that path for inspection only while the GUI is running. Exiting the app interrupts downloads; restart recovers queued work. Resume still requires strong ETags. No tray service, installer distribution, or browser extension yet. Full URLs remain in the local database; protect it accordingly.
