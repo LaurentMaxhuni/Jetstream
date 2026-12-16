@@ -1,12 +1,9 @@
 # Jetstream
 
-A native download manager focused on throughput, reliability, and a lightweight desktop experience.
+Early Rust HTTP download engine. Parallel byte ranges with strong ETag validation and streaming fallback.
 
-## Development direction
+Run: `cargo run -- https://example.com/file -o file --connections 8`
 
-- Rust download engine with asynchronous HTTP transfers.
-- Parallel byte ranges when the server supports them; streaming fallback otherwise.
-- CLI for engine development, followed by a Tauri desktop app and browser integration.
-- Future work: persistent queue, pause/resume across restarts, retries, rate limiting, and bandwidth-aware scheduling.
+Planned: persistent queue, pause/resume, retries, speed limits, desktop UI and browser extension.
 
-This is an early development project, not a production-ready download manager.
+Experimental; not production-ready.
