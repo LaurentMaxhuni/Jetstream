@@ -86,3 +86,34 @@ async fn resumes_only_unfinished_blocks() {
     assert_eq!(calls.load(Ordering::SeqCst) - before, 1);
     assert_eq!(std::fs::read(output).unwrap().as_slice(), data.as_slice());
 }
+
+#[test]
+fn cli_queue_download_lifecycle() {
+    use std::process::Command;
+    let data = Arc::new(vec![42u8; 1024 * 1024 + 17]);
+    let (url, _, stop, handle) = server(data.clone(), false);
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("queue.sqlite3");
+    let output = dir.path().join("download.bin");
+    let cli = |args: &[&str]| {
+        let result = Command::new(env!("CARGO_BIN_EXE_jetstream"))
+            .arg("--db").arg(&db).args(args).output().unwrap();
+        assert!(result.status.success(), "{:?}: {}", args, String::from_utf8_lossy(&result.stderr));
+        String::from_utf8(result.stdout).unwrap()
+    };
+    let result = cli(&["add", &url, "-o", output.to_str().unwrap(), "--connections", "2"]);
+    assert!(result.contains("Queued #1"));
+    cli(&["pause", "1"]);
+    assert!(cli(&["list"]).contains("paused"));
+    cli(&["run"]);
+    assert!(!output.exists());
+    cli(&["resume", "1"]);
+    cli(&["run"]);
+    assert!(cli(&["list"]).contains("completed"));
+    assert_eq!(std::fs::read(&output).unwrap().as_slice(), data.as_slice());
+    cli(&["remove", "1"]);
+    assert!(cli(&["list"]).is_empty());
+    assert!(output.exists());
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+}
